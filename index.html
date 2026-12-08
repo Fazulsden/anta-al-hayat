@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Anta Al Hayat</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Mulish:wght@400;500;600;700&display=swap">
+<style id="gate-style">
+html{background:#0f1626;color-scheme:dark}
+body{margin:0}
+#gate{min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:24px;box-sizing:border-box;font-family:"Mulish","Segoe UI",system-ui,sans-serif;color:#f2eee6}
+#gate form{width:min(100%,360px);display:grid;gap:14px;text-align:center}
+#gate h1{margin:0;font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;font-size:44px;line-height:1.05}
+#gate p{margin:0;color:#99a1b3;font-size:14px;line-height:1.5}
+#gate input{font:600 22px/1 "Mulish",system-ui,sans-serif;letter-spacing:.3em;text-align:center;color:#f2eee6;background:#182238;border:1px solid rgba(242,238,230,.2);border-radius:10px;padding:14px 12px;outline:none}
+#gate input:focus{border-color:#e0a458}
+#gate button{font:700 15px/1 "Mulish",system-ui,sans-serif;color:#1d150a;background:#e0a458;border:0;border-radius:999px;padding:14px 18px;cursor:pointer}
+#gate button:disabled{opacity:.6;cursor:default}
+#gate #msg{min-height:1.5em;color:#f0a6b8}
+</style>
+</head>
+<body>
+<div id="gate">
+  <form id="gateForm" autocomplete="off">
+    <h1>Anta Al Hayat</h1>
+    <p>This film is private. Enter the password to watch it.</p>
+    <input id="pw" type="password" inputmode="numeric" aria-label="Password" autocomplete="off" autofocus>
+    <button id="go" type="submit">Open</button>
+    <p id="msg" role="status" aria-live="polite"></p>
+  </form>
+</div>
+<script>
+(function(){
+  var CFG={"salt":"40a4fzJdKSXAZnukM2499Q==","iter":600000};
+  var enc=new TextEncoder(),dec=new TextDecoder();
+  var KEYSLOT='aah-key';
+  var base=new URL('.',location.href).href,basePath=new URL(base).pathname;
+  var origFetch=window.fetch.bind(window);
+  var key=null,man=null,urls=new Map();
+  function fromB64(s){var b=atob(s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);return u;}
+  function toB64(u){var s='';for(var i=0;i<u.length;i++)s+=String.fromCharCode(u[i]);return btoa(s);}
+  function derive(pw){
+    return crypto.subtle.importKey('raw',enc.encode(pw),'PBKDF2',false,['deriveBits'])
+      .then(function(k){return crypto.subtle.deriveBits({name:'PBKDF2',salt:fromB64(CFG.salt),iterations:CFG.iter,hash:'SHA-256'},k,256);})
+      .then(function(bits){return new Uint8Array(bits);});
+  }
+  function open(buf){var u=new Uint8Array(buf);return crypto.subtle.decrypt({name:'AES-GCM',iv:u.subarray(0,12)},key,u.subarray(12));}
+  function unlock(raw){
+    return crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']).then(function(k){
+      key=k;return origFetch('m.bin',{cache:'no-cache'});
+    }).then(function(r){if(!r.ok)throw new Error('offline');return r.arrayBuffer();})
+      .then(open).then(function(b){man=JSON.parse(dec.decode(b));});
+  }
+  /* the path of a same-site file inside the film, or null */
+  function rel(u){
+    try{var x=new URL(u,base);if(x.origin!==location.origin||x.pathname.indexOf(basePath)!==0)return null;
+      var p=decodeURIComponent(x.pathname.slice(basePath.length));return man.files[p]?p:null;}catch(e){return null;}
+  }
+  function bytes(p){
+    return origFetch('d/'+man.files[p].n+'.bin').then(function(r){if(!r.ok)throw new Error('missing '+p);return r.arrayBuffer();}).then(open);
+  }
+  function blobUrl(p){
+    if(!urls.has(p))urls.set(p,bytes(p).then(function(b){return URL.createObjectURL(new Blob([b],{type:man.files[p].t}));}));
+    return urls.get(p);
+  }
+  function shim(){
+    window.fetch=function(input,init){
+      var u=typeof input==='string'?input:(input&&input.url)||String(input),p=rel(u);
+      if(p)return bytes(p).then(function(b){return new Response(b,{status:200,headers:{'Content-Type':man.files[p].t}});});
+      return origFetch(input,init);
+    };
+    [HTMLImageElement.prototype,HTMLMediaElement.prototype].forEach(function(proto){
+      var d=Object.getOwnPropertyDescriptor(proto,'src');
+      Object.defineProperty(proto,'src',{configurable:true,enumerable:d.enumerable,
+        get:function(){return this.__lockedSrc||d.get.call(this);},
+        set:function(v){
+          var p=rel(v),el=this;
+          if(!p){el.__lockedSrc=null;d.set.call(el,v);return;}
+          var want=new URL(v,base).href;el.__lockedSrc=want;
+          blobUrl(p).then(function(u){if(el.__lockedSrc===want)d.set.call(el,u);},function(){});
+        }});
+    });
+  }
+  function sheetLoaded(link){
+    return new Promise(function(res){link.addEventListener('load',res);link.addEventListener('error',res);setTimeout(res,4000);});
+  }
+  function boot(){
+    shim();
+    return bytes('index.html').then(function(b){
+      var doc=new DOMParser().parseFromString(dec.decode(b),'text/html');
+      var scripts=Array.prototype.slice.call(doc.querySelectorAll('script'));
+      scripts.forEach(function(s){s.remove();});
+      document.title=doc.title||document.title;
+      var waits=[];
+      Array.prototype.slice.call(doc.head.children).forEach(function(n){
+        if(n.tagName==='TITLE')return;
+        var c=document.importNode(n,true);
+        if(c.tagName==='LINK'&&c.rel==='stylesheet')waits.push(sheetLoaded(c));
+        document.head.appendChild(c);
+      });
+      var gate=document.getElementById('gate'),gs=document.getElementById('gate-style');
+      if(gate)gate.remove();if(gs)gs.remove();
+      Array.prototype.slice.call(doc.body.childNodes).forEach(function(n){document.body.appendChild(document.importNode(n,true));});
+      var chain=Promise.all(waits);
+      scripts.forEach(function(s){
+        chain=chain.then(function(){
+          var src=s.getAttribute('src'),p=src?rel(src):null;
+          if(src&&!p)return new Promise(function(res,rej){var e=document.createElement('script');e.src=src;e.onload=res;e.onerror=rej;document.body.appendChild(e);});
+          return (p?bytes(p).then(function(b){return dec.decode(b)+'\n//# sourceURL='+p;}):Promise.resolve(s.textContent)).then(function(code){
+            var e=document.createElement('script');e.textContent=code;document.body.appendChild(e);
+          });
+        });
+      });
+      return chain;
+    }).then(function(){
+      /* warm the photographs in the background so scenes find them ready */
+      var ps=Object.keys(man.files).filter(function(p){return p.indexOf('photos/')===0;}),i=0;
+      (function next(){if(i>=ps.length)return;blobUrl(ps[i++]).then(next,next);})();
+    });
+  }
+  var form=document.getElementById('gateForm'),input=document.getElementById('pw'),btn=document.getElementById('go'),msg=document.getElementById('msg');
+  function attempt(raw,quiet){
+    return unlock(raw).then(function(){
+      try{sessionStorage.setItem(KEYSLOT,toB64(raw));}catch(e){}
+      return boot();
+    },function(err){
+      key=null;man=null;try{sessionStorage.removeItem(KEYSLOT);}catch(e){}
+      if(!quiet)msg.textContent=(err&&err.message==='offline')?'Could not reach the film. Check the connection and try again.':'That password is not right.';
+      btn.disabled=false;input.disabled=false;if(!quiet){input.select();}
+    });
+  }
+  form.addEventListener('submit',function(ev){
+    ev.preventDefault();var pw=input.value.trim();if(!pw)return;
+    btn.disabled=true;input.disabled=true;msg.textContent='Opening…';
+    derive(pw).then(function(raw){return attempt(raw,false);});
+  });
+  /* a link may carry the password: #pw=...  (and still #t=seconds after it) */
+  var h=location.hash.replace(/^#/,''),m=h.match(/(?:^|&)pw=([^&]*)/);
+  if(m){
+    var rest=h.replace(/(?:^|&)pw=[^&]*/,'').replace(/^&/,'');
+    try{history.replaceState(null,'',location.pathname+location.search+(rest?'#'+rest:''));}catch(e){}
+    btn.disabled=true;input.disabled=true;msg.textContent='Opening…';
+    derive(decodeURIComponent(m[1])).then(function(raw){return attempt(raw,false);});
+  }else{
+    var saved=null;try{saved=sessionStorage.getItem(KEYSLOT);}catch(e){}
+    if(saved){btn.disabled=true;input.disabled=true;attempt(fromB64(saved),true);}
+  }
+})();
+</script>
+</body>
+</html>
